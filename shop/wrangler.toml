@@ -1,0 +1,13 @@
+name = "carrot"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "CARROT_DB"
+database_name = "carrot-db"
+database_id = "2832fc10-73f0-4152-9501-ef74585a155a"
+
+[[kv_namespaces]]
+binding = "CARROT_KV"
+id = "21bd243b1f7e4e4aa43b63fcb6373257"
