@@ -24,7 +24,8 @@ function github(method, path, body, onProgress) {
       err.status = x.status;
       reject(err);
     };
-    x.onerror = () => reject(new Error('No connection. Check your internet and try again.'));
+    x.timeout = onProgress ? 600000 : 20000;
+    x.onerror = x.ontimeout = () => reject(new Error('No connection. Check your internet and try again.'));
     x.send(body ? (body instanceof Blob ? body : JSON.stringify(body)) : null);
   });
 }
@@ -80,6 +81,8 @@ async function busy(button, label, work, msgId) {
     delete button.dataset.progress;
   }
 }
+// Same as replaceChildren, which WebViews before version 86 don't have.
+const fill = (id, nodes) => { const el = $(id); el.textContent = ''; el.append(...nodes); };
 const pressed = (id, on) => $(id).setAttribute('aria-pressed', String(on));
 
 // ---- setup ----
@@ -91,11 +94,12 @@ function setReady(yes) {
 }
 $('gh-link').href = `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({
   name: 'BISCUIT Poster app', description: 'Schedules Instagram posts from my phone', target_name: REPO.split('/')[0], expires_in: '365',
-  contents: 'write', issues: 'write', secrets: 'write',
+  actions: 'write', contents: 'write', issues: 'write', secrets: 'write',
 })}`;
 
 function showSetup(step) {
   $('home').hidden = true;
+  $('ideas').hidden = true;
   $('setup').hidden = false;
   $('step2').hidden = step < 2;
   $('step1').classList.toggle('done', step === 2);
@@ -104,6 +108,7 @@ function showSetup(step) {
 }
 function showHome() {
   $('setup').hidden = true;
+  $('ideas').hidden = true;
   $('home').hidden = false;
   $('dry').hidden = instagramReady;
   window.scrollTo(0, 0);
@@ -173,7 +178,7 @@ $('files').onchange = () => {
 };
 function drawMedia() {
   mayExist = false;
-  $('media').replaceChildren(...items.map((it, i) => {
+  fill('media', items.map((it, i) => {
     const box = document.createElement('div');
     box.className = 'item';
     const view = document.createElement(it.video ? 'video' : 'img');
@@ -393,7 +398,7 @@ function status(post, p) {
 function drawPosts() {
   const shown = posts.filter((p) => p.state === 'open' || p.labels.some((l) => l.name === 'published'));
   $('empty').hidden = shown.length > 0;
-  $('list').replaceChildren(...shown.map((post) => {
+  fill('list', shown.map((post) => {
     const p = read(post);
     const s = status(post, p);
     const li = document.createElement('li');
@@ -452,10 +457,130 @@ async function refresh() {
   }
 }
 
+// ---- prompt maker (all offline) ----
+// It also opens before any account is connected, so "back" goes to wherever you came from.
+const leave = () => (localStorage.getItem(KEY) ? showHome() : showSetup(1));
+let ref = null; // { src, look, madeAs, place, seen: [{ word, on }] }
+for (const [id, all] of [['style', Ideas.STYLES], ['mood', Ideas.MOODS]]) $(id).append(...Object.entries(all).map(([value, x]) => new Option(x.name, value)));
+const wish = () => ({ ...ref, labels: ref.seen.filter((x) => x.on).map((x) => x.word), subject: $('subject').value.trim(), style: $('style').value, mood: $('mood').value });
+const attempt = (work) => async () => { say('ideas-msg', ''); try { await work(); } catch (err) { say('ideas-msg', err.message); } };
+
+const waiting = {}; // answers still to come, so a slow one never lands on the next picture
+let asked = 0;
+window.onSeen = (id, text) => { if (waiting[id]) waiting[id](text); delete waiting[id]; };
+// Asks the phone's recognition model what is in the picture. Finding nothing is fine.
+function recognise(img) {
+  const k = Math.min(1, 640 / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.max(32, Math.round(img.naturalWidth * k));
+  c.height = Math.max(32, Math.round(img.naturalHeight * k));
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise((resolve) => {
+    const id = ++asked;
+    waiting[id] = (text) => resolve(text ? JSON.parse(text) : { things: [] });
+    setTimeout(() => window.onSeen(id, ''), 120000); // the first picture also loads the model
+    window.Native.describe(id, c.toDataURL('image/jpeg', 0.9).split(',')[1]);
+  });
+}
+// The words it saw, as buttons: tap to use one or leave it out.
+function drawSeen() {
+  $('seen').textContent = ref.seen.length ? 'What I see. Tap a word to add or remove it.' : 'I can read its colours and light, but not what’s in it. Add a few words below.';
+  fill('words', ref.seen.map((x) => {
+    const b = document.createElement('button');
+    b.textContent = x.word;
+    b.setAttribute('aria-pressed', x.on);
+    b.onclick = () => { x.on = !x.on; b.setAttribute('aria-pressed', x.on); if (!$('results').hidden) newPrompt(); };
+    return b;
+  }));
+}
+async function useImage(src) {
+  $('results').hidden = true;
+  fill('words', []);
+  $('seen').textContent = 'Reading your image…';
+  ref = null;
+  try {
+    const img = await loadImage(src);
+    $('ref').src = src;
+    $('ref').hidden = false;
+    $('ref-pick').textContent = 'Choose another image';
+    const turn = (useImage.turn = (useImage.turn || 0) + 1);
+    const { things, style, place } = await recognise(img);
+    if (turn !== useImage.turn) return; // another picture was chosen meanwhile
+    const best = things.length ? things[0][1] : 0;
+    ref = { src, look: Ideas.read(img), madeAs: style, place, seen: things.map(([word, score], i) => ({ word, on: i === 0 || (i < 4 && score >= 0.27 && best - score <= 0.04) })) };
+    drawSeen();
+  } catch (err) {
+    $('seen').textContent = '';
+    throw err;
+  }
+}
+const openIdeas = attempt(async () => {
+  $('home').hidden = true;
+  $('setup').hidden = true;
+  $('ideas').hidden = false;
+  window.scrollTo(0, 0);
+  const it = items.find((x) => !x.video); // start from the photo already in the post
+  if (it && !ref) await useImage(it.preview);
+});
+$('ref-pick').onclick = () => $('ref-file').click();
+$('ref-file').onchange = attempt(async () => {
+  const [file] = $('ref-file').files;
+  $('ref-file').value = '';
+  if (file) await useImage(URL.createObjectURL(file));
+});
+const newPrompt = () => { $('out-prompt').textContent = Ideas.prompt(wish()); };
+const newCaption = () => { $('out-caption').textContent = Ideas.caption(wish()); };
+$('open-ideas').onclick = openIdeas;
+$('setup-ideas').onclick = openIdeas;
+$('ideas-back').onclick = () => leave();
+$('make').onclick = attempt(async () => {
+  if (!ref) throw new Error('Choose an image first.');
+  newPrompt();
+  newCaption();
+  $('out-tags').textContent = Ideas.hashtags(wish());
+  $('results').hidden = false;
+  $('results').scrollIntoView();
+});
+$('new-caption').onclick = newCaption;
+function flash(id, text) {
+  const b = $(id);
+  const before = b.dataset.label || (b.dataset.label = b.textContent);
+  b.textContent = text;
+  setTimeout(() => { b.textContent = before; }, 1500);
+}
+$('copy-prompt').onclick = () => { window.Native.copy($('out-prompt').textContent); flash('copy-prompt', 'Copied'); };
+$('use-caption').onclick = () => {
+  const old = $('caption').value;
+  const tags = (old.match(/(?:#[\p{L}\p{N}_]+\s*)+$/u) || [''])[0].trim(); // keep hashtags already added
+  $('caption').value = $('out-caption').textContent + (tags ? `\n\n${tags}` : '');
+  drawCount();
+  flash('use-caption', 'Added');
+};
+$('use-tags').onclick = () => {
+  const now = $('caption').value.trim();
+  const tags = $('out-tags').textContent;
+  if (!now.includes(tags)) $('caption').value = now ? `${now}\n\n${tags}` : tags;
+  drawCount();
+  flash('use-tags', 'Added');
+};
+
+$('shop-now').onclick = async () => {
+  $('shop-now').disabled = true;
+  $('shop-msg').textContent = '';
+  try {
+    await github('POST', '/actions/workflows/instagram-scheduler.yml/dispatches', { ref: 'main' });
+    $('shop-msg').textContent = 'Checking your shop. New wallpapers show up below in a minute or two.';
+  } catch (err) {
+    $('shop-msg').textContent = err.message;
+  } finally {
+    $('shop-now').disabled = false;
+  }
+};
 window.onAppResume = refresh;
 window.onAppBack = () => {
-  if ($('setup').hidden || !localStorage.getItem(KEY)) return false;
-  showHome();
+  if (!$('home').hidden) return false;
+  if ($('ideas').hidden && !localStorage.getItem(KEY)) return false;
+  leave();
   return true;
 };
 setInterval(() => { if (!document.hidden) refresh(); }, 30000);

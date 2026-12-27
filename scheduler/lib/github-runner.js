@@ -60,6 +60,31 @@ export function createGitHubApi({ repo, token, fetchImpl = globalThis.fetch, sle
     addLabels: (n, labels) => gh('POST', `/issues/${n}/labels`, { labels }),
     removeLabel: (n, label) => gh('DELETE', `/issues/${n}/labels/${encodeURIComponent(label)}`),
     close: (n) => gh('PATCH', `/issues/${n}`, { state: 'closed', state_reason: 'completed' }),
+    // Queued and finished posts touched since a time, for spotting shop wallpapers already handled.
+    async recentPosts(since) {
+      const out = [];
+      for (let page = 1; page <= 10; page++) {
+        const batch = await gh('GET', `/issues?state=all&labels=${L.queue}&since=${since}&per_page=100&page=${page}`);
+        out.push(...batch);
+        if (batch.length < 100) break;
+      }
+      return out;
+    },
+    createIssue: (issue) => gh('POST', '/issues', issue),
+    // Puts a file on the public media branch and returns the link Instagram downloads it from.
+    async saveMedia(path, bytes) {
+      const branch = 'instagram-media';
+      try {
+        await gh('GET', `/git/ref/heads/${branch}`);
+      } catch (err) {
+        if (err.status !== 404) throw err;
+        const main = await gh('GET', '/git/ref/heads/main');
+        await gh('POST', '/git/refs', { ref: `refs/heads/${branch}`, sha: main.object.sha });
+      }
+      const old = await gh('GET', `/contents/${path}?ref=${branch}`).catch((err) => { if (err.status !== 404) throw err; });
+      const saved = await gh('PUT', `/contents/${path}`, { message: `Add ${path}`, branch, sha: old?.sha, content: Buffer.from(bytes).toString('base64') });
+      return `https://raw.githubusercontent.com/${repo}/${saved.commit.sha}/${path}`;
+    },
     // Start a fresh run of this workflow (GitHub ends any single job after 6 hours).
     dispatch: (workflow, ref) => gh('POST', `/actions/workflows/${workflow}/dispatches`, { ref }),
     // GitHub switches off scheduled workflows after 60 quiet days; re-enabling resets that.
@@ -114,13 +139,15 @@ export async function runQueue({ github, client, dryRun, defaultTimeZone = 'UTC'
   return summary;
 }
 
+// The owner and collaborators, plus this repository's own workflow (which queues shop wallpapers).
+const trusted = (issue) => TRUSTED.has(issue.author_association) || (issue.user?.type === 'Bot' && issue.user.login === 'github-actions[bot]');
 const labelsOf = (issue) => new Set(issue.labels.map((l) => (typeof l === 'string' ? l : l.name)));
 
 async function handleIssue(issue, { github, client, dryRun, defaultTimeZone, now, fetchImpl, log, summary }) {
   const n = issue.number;
   let labels = labelsOf(issue);
 
-  if (!TRUSTED.has(issue.author_association)) {
+  if (!trusted(issue)) {
     summary.skipped++;
     log.info?.(`#${n}: skipped, opened by @${issue.user?.login} (${issue.author_association}), who isn’t the owner or a collaborator`);
     return;
@@ -238,7 +265,7 @@ export async function watchQueue({
       const issues = await github.openQueuedIssues();
       const state = issues.map((i) => {
         const labels = labelsOf(i);
-        const active = TRUSTED.has(i.author_association) && !labels.has(L.failed) && !labels.has(L.done);
+        const active = trusted(i) && !labels.has(L.failed) && !labels.has(L.done);
         const p = active ? postFromIssue(i, { defaultTimeZone, now: now() }) : null;
         const waiting = Boolean(p?.ok && p.ts > now());
         if (waiting) next = Math.min(next, p.ts);

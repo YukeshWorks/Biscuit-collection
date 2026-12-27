@@ -1,0 +1,41 @@
+plugins { id 'com.android.application' version '8.7.3' }
+
+android {
+    namespace 'com.yukeshworks.biscuitposter'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.yukeshworks.biscuitposter'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters.addAll((findProperty('abi') ?: 'arm64-v8a,armeabi-v7a').split(',') as List) } // phones; -Pabi=x86_64 for an emulator
+    }
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('KEYSTORE') ?: 'missing.jks')
+            storePassword System.getenv('KEYSTORE_PASS')
+            keyAlias 'biscuit'
+            keyPassword System.getenv('KEYSTORE_PASS')
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard.pro'
+        }
+    }
+    packaging { jniLibs { useLegacyPackaging true } } // compressed, for a smaller download
+    compileOptions { sourceCompatibility JavaVersion.VERSION_11; targetCompatibility JavaVersion.VERSION_11 }
+    sourceSets.main {
+        manifest.srcFile 'AndroidManifest.xml'
+        java.srcDirs = ['java']
+        res.srcDirs = ['res']
+        assets.srcDirs = ['../build/web', '../build/model'] // made by bundle.mjs and model/make.py
+    }
+}
+
+// Runs the image-recognition model on the phone.
+dependencies { implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0' }

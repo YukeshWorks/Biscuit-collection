@@ -3,9 +3,13 @@ package com.yukeshworks.biscuitposter;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Base64;
+import android.util.Log;
 import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -16,6 +20,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
+
 
 import org.json.JSONObject;
 
@@ -31,6 +36,7 @@ public class MainActivity extends Activity {
     private static final String ORIGIN = "https://biscuit-poster.app/";
     private static final int PICK = 1;
     private WebView web;
+    private Eyes eyes; // loaded on first use
     private ValueCallback<Uri[]> picking;
 
     @Override
@@ -155,6 +161,30 @@ public class MainActivity extends Activity {
     }
 
     private final class Bridge {
+        @JavascriptInterface
+        public void copy(String text) {
+            runOnUiThread(() -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Poster prompt", text)));
+        }
+
+        /** Looks at a JPEG with the bundled model, then calls window.onSeen(id, "{...}"), or onSeen(id, "") if it can't. */
+        @JavascriptInterface
+        public void describe(int id, String base64) {
+            new Thread(() -> {
+                String seen = "";
+                try {
+                    byte[] jpeg = Base64.decode(base64, Base64.DEFAULT);
+                    synchronized (MainActivity.this) {
+                        if (eyes == null) eyes = new Eyes(getAssets());
+                        seen = eyes.look(BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length)).toString();
+                    }
+                } catch (Exception | LinkageError | OutOfMemoryError e) {
+                    Log.w("BiscuitPoster", "Could not read the picture", e);
+                }
+                String result = JSONObject.quote(seen);
+                runOnUiThread(() -> web.evaluateJavascript("onSeen(" + id + "," + result + ")", null));
+            }).start();
+        }
+
         /** Asks Instagram whose token this is, then calls window.onInstagram({...}). */
         @JavascriptInterface
         public void checkInstagram(String token) {

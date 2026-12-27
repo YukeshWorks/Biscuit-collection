@@ -1,4 +1,10 @@
 // Entry point for .github/workflows/instagram-scheduler.yml.
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { queueNewWallpapers, toInstagramJpeg } from '../lib/shop.js';
 import { createInstagramClient } from '../lib/instagram.js';
 import { createTokenManager } from '../lib/token.js';
 import { createGitHubApi, runQueue, watchQueue } from '../lib/github-runner.js';
@@ -44,6 +50,20 @@ if (client && env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
     (err) => { console.log(`::error::Instagram connection failed: ${err.message}`); process.exitCode = 1; },
   );
 }
+
+// The picture converter is only fetched when there is a new wallpaper, without install scripts or any keys.
+let sharp;
+const toJpeg = (bytes) => {
+  if (!sharp) {
+    const dir = mkdtempSync(join(tmpdir(), 'sharp-'));
+    execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', dir, 'sharp@0.34.4'], { stdio: 'inherit', env: { PATH: env.PATH, HOME: env.HOME } });
+    sharp = createRequire(join(dir, 'x.js'))('sharp');
+  }
+  return toInstagramJpeg(sharp, bytes);
+};
+const shop = JSON.parse(readFileSync(new URL('../shop.json', import.meta.url), 'utf8'));
+if (dryRun) console.log('Shop: new wallpapers are posted once Instagram is connected.');
+else await queueNewWallpapers({ github, config: shop, toJpeg }).catch((err) => console.log(`::warning::Shop check skipped: ${err.message}`));
 
 const options = { github, client, dryRun, defaultTimeZone: env.IG_TIMEZONE || 'UTC' };
 let summary;

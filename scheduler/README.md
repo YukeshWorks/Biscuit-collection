@@ -38,6 +38,8 @@ This repository can publish your posts on its own, using GitHub Actions on GitHu
 
 Until the secret is set, it runs in **dry run**: it checks each post and comments, but publishes nothing.
 
+**Carrot shop:** each run also reads the public wallpaper list of the shop in `shop.json` and queues every new wallpaper as a post, with its watermarked preview and a caption. The paid files are never read. Only wallpapers added after `since`, and in the last 3 days, are posted. Runs start when GitHub gets to them, so this can take hours; "Post new wallpapers now" in the app, or **Run workflow** in the Actions tab, does it at once.
+
 **Token renewal:** with an Instagram Login token, the workflow renews it automatically. It stores the renewed token encrypted in the `instagram-state` branch, with a key derived from your secret, so the public branch never contains a readable token.
 
 **Why some formats are refused:** Instagram's API only accepts JPEG photos, so PNG, HEIC and WebP files get a comment explaining how to export them as JPEG. GitHub attachments are limited to 10 MB for images and 100 MB for videos.
@@ -48,7 +50,9 @@ The workflow is `.github/workflows/instagram-scheduler.yml`, the form is `.githu
 
 `../android` is a small app for the same queue: pick photos or a video, write a caption, choose Now or Later, and press the button. It uploads the files to the public `instagram-media` branch and opens the issue for you, and it can set the Instagram secrets. Photos in any format are converted to JPEG and fitted to a shape Instagram accepts. Videos can be up to 40 MB. The GitHub key stays in the app's private storage on the phone.
 
-Build with `android/build.sh` (details inside); test with `node --test android/test/app.test.mjs` (needs Playwright).
+Its prompt maker describes a picture as a prompt for image generators, with a caption and hashtags. It runs on the phone with a small open model ([TinyCLIP](https://github.com/wkcn/TinyCLIP), MIT licence) that picks the closest words from `android/model/words.json`; colours and light are measured from the picture. Nothing is uploaded, and words you type are used as they are.
+
+Make the model files once with `android/model/make.py`, then build with `android/build.sh` (details inside); test with `node --test android/test/app.test.mjs` (needs Playwright).
 
 ## Self-hosted dashboard
 

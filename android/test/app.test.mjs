@@ -52,6 +52,7 @@ async function open({ key = true, secrets = ['IG_ACCESS_TOKEN'], issues = [], co
     if (call.startsWith('GET /git/ref/heads/instagram-media')) return hub.branch ? json({}) : json({ message: 'Not Found' }, 404);
     if (call === 'GET /git/ref/heads/main') return json({ object: { sha: 'abc' } });
     if (call === 'POST /git/refs') { assert.equal(body.ref, 'refs/heads/instagram-media'); hub.branch = true; return json({}, 201); }
+    if (call === 'POST /actions/workflows/instagram-scheduler.yml/dispatches') { hub.runs = (hub.runs || 0) + 1; return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } }); }
     if (call.startsWith('PUT /contents/')) { assert.ok(hub.branch); assert.equal(body.branch, 'instagram-media'); hub.files[path.slice('/contents/'.length)] = Buffer.from(body.content, 'base64'); return json({}, 201); }
     if (call === 'POST /issues') return json(hub.create(body), 201);
     if (call === 'GET /issues') return json(hub.issues);
@@ -62,8 +63,9 @@ async function open({ key = true, secrets = ['IG_ACCESS_TOKEN'], issues = [], co
   });
   hub.create = (b) => { const i = { ...b, number: 100 + hub.issues.length, state: 'open', comments: 0, created_at: new Date().toISOString(), updated_at: '1', author_association: 'OWNER', labels: b.labels.map((name) => ({ name })) }; hub.issues.unshift(i); return i; };
   await page.addInitScript(({ key }) => {
+    delete Element.prototype.replaceChildren; // older Android WebViews lack it
     if (key) localStorage.setItem('gh-key', 'good');
-    window.Native = { checkInstagram: (t) => setTimeout(() => window.onInstagram(t === 'IGgood' ? '{"user_id":"178","username":"biscuit"}' : '{"error":{"message":"Invalid OAuth access token"}}')) };
+    window.Native = { describe: (id) => setTimeout(() => window.onSeen(id, JSON.stringify({ things: [['moon', 0.32], ['fox', 0.3], ['castle', 0.29], ['owl', 0.285], ['night sky', 0.285], ['bat', 0.275], ['hat', 0.2]], style: 'Pixel art', place: 'under a night sky' }))), copy: (t) => { window.copied = t; }, checkInstagram: (t) => setTimeout(() => window.onInstagram(t === 'IGgood' ? '{"user_id":"178","username":"biscuit"}' : '{"error":{"message":"Invalid OAuth access token"}}')) };
   }, { key });
   await page.goto('https://biscuit-poster.app/');
   return { page, hub };
@@ -191,6 +193,81 @@ test('post list: states, reasons, retry, cancel', async () => {
   await page.waitForFunction(() => document.querySelectorAll('#list li').length === 3);
   assert.equal(hub.issues[0].state, 'closed');
   assert.deepEqual(page.errors, []);
+});
+
+test('prompt maker: reads the image with no account and no network, and feeds the post', async () => {
+  const { page: fresh, hub: none } = await open({ key: false });
+  await fresh.click('#setup-ideas');
+  await fresh.click('#make');
+  assert.match(await fresh.textContent('#ideas-msg'), /Choose an image first/);
+  await fresh.setInputFiles('#ref-file', await picture(fresh, 400, 500));
+  await fresh.waitForFunction(() => /moon/.test(document.getElementById('words').textContent));
+  await fresh.click('#make');
+  assert.match(await fresh.textContent('#out-prompt'), /moon, with fox, castle and owl, under a night sky\./);
+  await fresh.click('#words button:has-text("castle")');
+  await fresh.click('#words button:has-text("bat")');
+  await fresh.click('#copy-prompt');
+  const prompt = await fresh.evaluate(() => window.copied);
+  assert.match(prompt, /^Pixel art of moon, with fox, owl and bat, under a night sky\. /);
+  assert.match(prompt, /Colours: .*pink.*teal/);
+  assert.match(prompt, /Vertical 4:5/);
+  if (process.env.SHOTS) await fresh.screenshot({ path: `${process.env.SHOTS}/ideas.png`, fullPage: true });
+  assert.deepEqual(none.calls, [], 'nothing left the phone');
+  await fresh.evaluate(() => onAppBack());
+  assert.ok(await fresh.isVisible('#setup'));
+
+  const { page, hub } = await open();
+  await page.setInputFiles('#files', await picture(page, 500, 500));
+  await page.click('#open-ideas'); // starts from the photo already in the post
+  await page.waitForFunction(() => /moon/.test(document.getElementById('words').textContent));
+  await page.fill('#subject', 'a fox under a full moon, blood on the snow'); // typed words are never filtered
+  await page.selectOption('#style', 'pixel');
+  await page.click('#make');
+  assert.match(await page.textContent('#out-prompt'), /^16-bit pixel art of a fox under a full moon, blood on the snow, with castle and owl, under a night sky\..*Square 1:1/);
+  await page.click('#use-tags');
+  await page.click('#use-caption');
+  await page.click('#ideas-back');
+  const caption = await page.inputValue('#caption');
+  assert.match(caption, /ox under a full moon[\s\S]*#fox #moon/i);
+  await page.click('#send');
+  await sent(page);
+  const p = postFromIssue(hub.issues[0]);
+  assert.ok(p.ok, p.errors.join());
+  assert.equal(p.post.caption, caption);
+  assert.deepEqual([...fresh.errors, ...page.errors], []);
+});
+
+test('prompt maker: light, layout and every style and mood read properly', async () => {
+  const { page } = await open();
+  const r = await page.evaluate(async () => {
+    const draw = async (paint, w = 200, h = 200) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); return Ideas.read(await loadImage(c.toDataURL())); };
+    const box = (bg, fg, x, y) => (g, w, h) => { g.fillStyle = bg; g.fillRect(0, 0, w, h); g.fillStyle = fg; g.fillRect(x * w, y * h, w * 0.2, h * 0.2); };
+    const night = await draw(box('#05060a', '#ffffff', 0.05, 0.05));
+    const day = await draw(box('#f4f6ff', '#d0d8ff', 0.4, 0.4), 320, 180);
+    const plain = await draw(box('#808080', '#808080', 0, 0));
+    const bad = [];
+    for (const look of [night, day, plain]) for (const style of ['match', ...Object.keys(Ideas.STYLES)]) for (const mood of ['match', ...Object.keys(Ideas.MOODS)]) for (const [subject, labels] of [['', []], ['', ['Dog']], ['வானம்', ['Sky', 'Cartoon']], ['tea!', []]]) {
+      const w = { subject, labels, look, style, mood };
+      const all = [Ideas.prompt(w), Ideas.caption(w), Ideas.hashtags(w)];
+      if (all.some((t) => !t || /undefined|null|NaN|\[object|\.\.|  /.test(t))) bad.push(all);
+    }
+    return { night, day, plain, bad };
+  });
+  assert.deepEqual(r.bad, []);
+  assert.match(r.night.light, /Low, dark/);
+  assert.match(r.night.layout, /upper left/);
+  assert.equal(r.night.mood, 'dark');
+  assert.match(r.day.light, /Bright, airy/);
+  assert.match(r.day.layout, /centre/);
+  assert.equal(r.day.shape, 'Horizontal 16:9');
+  assert.equal(r.plain.colors, 'soft grey');
+});
+
+test('shop button starts a check right away', async () => {
+  const { page, hub } = await open();
+  await page.click('#shop-now');
+  await page.waitForFunction(() => /Checking your shop/.test(document.getElementById('shop-msg').textContent));
+  assert.equal(hub.runs, 1);
 });
 
 test('no sideways scrolling and big enough buttons on a small phone', async () => {
