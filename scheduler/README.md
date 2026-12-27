@@ -23,17 +23,20 @@ This repository can publish your posts on its own, using GitHub Actions on GitHu
 **Step 1: queue a post.** Open the [Instagram post form](https://github.com/YukeshWorks/Biscuit-collection/issues/new?template=instagram-post.yml). Choose Feed or Story, type the time (e.g. `2026-11-20 18:30`, or `now`), drag in JPEG photos or MP4/MOV videos, write the caption, and press **Create**.
 
 **What happens next:**
-- Within a minute the bot comments to confirm the scheduled time, or explains anything it needs you to fix.
-- It checks every 15 minutes. At your time it publishes, comments the Instagram link and closes the issue. GitHub can delay scheduled runs by a few minutes when it's busy.
+- Usually within a minute or two the bot comments to confirm the scheduled time, or explains anything it needs you to fix.
+- At your time, normally within a minute or two, it publishes, comments the Instagram link and closes the issue. GitHub's own schedule often runs hours late, so once a post is due within 30 hours a run stays awake and waits for it, handing over to a fresh run every 5.5 hours. A post queued further ahead relies on GitHub's schedule firing at least once in its last 30 hours.
+- Edit the issue to change the post, or close it to cancel.
 - 1 video makes a Reel, 2–10 items make a carousel, and a Story takes exactly 1 item.
 - If something fails, the issue gets a **failed** label and a comment saying why. Remove the label to try again.
 - Only issues opened by the owner or collaborators are published. Issues from anyone else are ignored, because the repository is public.
 
 **Step 2: connect Instagram (one time).** In the repository, go to **Settings → Secrets and variables → Actions**.
-- *Secrets:* add `IG_USER_ID` and `IG_ACCESS_TOKEN` (see "Going live" below for how to get them).
-- *Variables (optional):* `IG_TIMEZONE`, e.g. `Asia/Kolkata`, so you can type times in your own time zone. `IG_GRAPH_HOST` defaults to `graph.instagram.com`; set it to `graph.facebook.com` for a Facebook Login token.
+- *Secrets:* add `IG_ACCESS_TOKEN` (see "Going live" below for how to get it). `IG_USER_ID` is only needed with a Facebook Login token.
+- *Variables (optional):* `IG_TIMEZONE` is the time zone for the times you type (`Asia/Kolkata` by default). `IG_GRAPH_HOST` defaults to `graph.instagram.com`; set it to `graph.facebook.com` for a Facebook Login token.
 
-Until the secrets are set, it runs in **dry run**: it checks each post and comments, but publishes nothing.
+*Check it:* **Actions → Instagram scheduler → Run workflow**. The log should say "Connected to Instagram as @you".
+
+Until the secret is set, it runs in **dry run**: it checks each post and comments, but publishes nothing.
 
 **Token renewal:** with an Instagram Login token, the workflow renews it automatically. It stores the renewed token encrypted in the `instagram-state` branch, with a key derived from your secret, so the public branch never contains a readable token.
 

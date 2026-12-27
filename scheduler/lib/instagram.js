@@ -22,6 +22,21 @@ export function createInstagramClient({
   const scrub = (s) => [...seen].reduce((out, t) => out.split(t).join('[token]'), String(s));
 
   async function call(method, path, params = {}) {
+    // Reads are safe to repeat, so a brief network or server hiccup doesn't fail the post.
+    // Writes are sent once: repeating one could post twice.
+    for (let attempt = 1; method === 'GET' && attempt < 3; attempt++) {
+      try {
+        return await callOnce(method, path, params);
+      } catch (err) {
+        if (!err.uncertain) throw err;
+        await sleep(2000 * attempt);
+      }
+    }
+    return callOnce(method, path, params);
+  }
+
+  // Errors carry `uncertain: true` when Instagram may have acted on the request anyway.
+  async function callOnce(method, path, params) {
     const url = new URL(base + path);
     // access_token as a parameter, exactly as Meta's Graph API docs show it.
     const all = { ...params, access_token: accessToken };
@@ -35,12 +50,13 @@ export function createInstagramClient({
     try {
       res = await fetchImpl(url, init);
     } catch (err) {
-      throw new InstagramError(scrub(`Network error: ${err.message}`));
+      throw Object.assign(new InstagramError(scrub(`Network error: ${err.message}`)), { uncertain: true });
     }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.error) {
-      const e = data.error ?? {};
-      throw new InstagramError(scrub(e.error_user_msg || e.message || `HTTP ${res.status}`));
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.error) {
+      const e = data?.error ?? {};
+      const message = e.error_user_msg || e.message || (res.ok ? 'Unreadable reply from Instagram' : `HTTP ${res.status}`);
+      throw Object.assign(new InstagramError(scrub(message)), { uncertain: res.status >= 500 || (res.ok && !data) });
     }
     return data;
   }
@@ -57,6 +73,19 @@ export function createInstagramClient({
       await sleep(pollIntervalMs);
     }
     throw new InstagramError('Timed out waiting for Instagram to process the media.');
+  }
+
+  // Publish once. If the reply is lost, ask Instagram whether it went live instead of guessing.
+  async function publishContainer(containerId) {
+    try {
+      return (await call('POST', `/${userId}/media_publish`, { creation_id: containerId })).id;
+    } catch (err) {
+      if (!err.uncertain) throw err;
+      await sleep(pollIntervalMs);
+      const { status_code: status } = await call('GET', `/${containerId}`, { fields: 'status_code' }).catch(() => ({}));
+      if (status === 'PUBLISHED') return null; // live, but we never learned its media id
+      throw Object.assign(new InstagramError(`Instagram didn’t confirm this post (${err.message}). It may already be live: check your profile before trying again.`), { uncertain: true });
+    }
   }
 
   return {
@@ -108,7 +137,8 @@ export function createInstagramClient({
       const { id: containerId } = await call('POST', `/${userId}/media`, params);
       await onContainer?.(containerId);
       await waitForContainer(containerId);
-      const { id } = await call('POST', `/${userId}/media_publish`, { creation_id: containerId });
+      const id = await publishContainer(containerId);
+      if (!id) return { id: null, permalink: null, dryRun: false };
 
       let permalink = null;
       try {

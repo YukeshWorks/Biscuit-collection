@@ -2,6 +2,8 @@
 // The issue form renders as Markdown: "### <label>\n\n<value>" per field, with
 // "_No response_" for empty optional fields.
 
+import { setTimeout as delay } from 'node:timers/promises';
+
 export const LABELS = {
   placement: 'Where should it go?',
   when: 'When should it go live?',
@@ -10,9 +12,12 @@ export const LABELS = {
   caption: 'Caption',
 };
 
+const HEADINGS = new RegExp(`^### +(?=(?:${Object.values(LABELS).map((l) => l.replace(/[?]/g, '\\?')).join('|')})[ \\t]*$)`, 'm');
+
 export function parseIssueForm(body) {
   const fields = {};
-  const parts = String(body ?? '').replace(/\r\n/g, '\n').split(/^### +/m).slice(1);
+  // Split only at the form's own headings, so a caption may contain "### " lines.
+  const parts = String(body ?? '').replace(/\r\n/g, '\n').split(HEADINGS).slice(1);
   for (const part of parts) {
     const nl = part.indexOf('\n');
     const label = (nl === -1 ? part : part.slice(0, nl)).trim();
@@ -60,7 +65,7 @@ export function parseWhen(text, timeZone, now = Date.now()) {
   const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec(t);
   if (!m) return { error: `Couldn't read the time "${t}". Use the format 2026-11-20 18:30, or type now.` };
   const [, y, mo, d, h, mi, , off] = m;
-  if (+mo < 1 || +mo > 12 || +d < 1 || +d > 31 || +h > 23 || +mi > 59) return { error: `"${t}" isn't a real date and time.` };
+  if (+mo < 1 || +mo > 12 || +d < 1 || +d > new Date(Date.UTC(+y, +mo, 0)).getUTCDate() || +h > 23 || +mi > 59) return { error: `"${t}" isn't a real date and time.` };
   if (off) {
     const iso = `${y}-${mo}-${d}T${h.padStart(2, '0')}:${mi}:00${off.toUpperCase() === 'Z' ? 'Z' : off.length === 5 ? `${off.slice(0, 3)}:${off.slice(3)}` : off}`;
     const ts = Date.parse(iso);
@@ -96,17 +101,30 @@ export function sniffKind(bytes) {
 
 // Follows redirects (GitHub attachment links redirect to signed storage URLs) and reads the
 // first bytes to learn what the file is. Returns the final direct URL Instagram should fetch.
-export async function resolveMedia(url, fetchImpl = globalThis.fetch) {
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // Instagram's limit; GitHub allows 10 MB
+
+export async function resolveMedia(url, fetchImpl = globalThis.fetch, sleep = delay) {
   let res;
-  try {
-    res = await fetchImpl(url, { headers: { range: 'bytes=0-31', 'user-agent': 'biscuit-post-scheduler' }, redirect: 'follow' });
-  } catch (err) {
-    return { error: `couldn’t be downloaded (${err.message}).` };
+  for (let attempt = 1; ; attempt++) {
+    let failure = null;
+    try {
+      res = await fetchImpl(url, { headers: { range: 'bytes=0-31', 'user-agent': 'biscuit-post-scheduler' }, redirect: 'follow' });
+    } catch (err) {
+      failure = err;
+    }
+    if (!failure && res.status < 500) break;
+    if (attempt === 3) {
+      if (failure) return { error: `couldn’t be downloaded (${failure.message}).` };
+      break;
+    }
+    await sleep(2000 * attempt);
   }
   if (!res.ok) return { error: `couldn’t be downloaded (HTTP ${res.status}). Make sure it’s public.` };
   const buf = new Uint8Array(await res.arrayBuffer()).subarray(0, 32);
   const sniffed = sniffKind(buf);
   if (sniffed.error) return sniffed;
+  const size = Number(/\/(\d+)$/.exec(res.headers?.get('content-range') ?? '')?.[1] ?? 0);
+  if (sniffed.kind === 'image' && size > MAX_IMAGE_BYTES) return { error: `is ${(size / 1048576).toFixed(1)} MB. Instagram allows photos up to 8 MB: export it at a lower quality or size.` };
   const finalUrl = res.url && res.url.startsWith('https://') ? res.url : url;
   return { kind: sniffed.kind, url: finalUrl };
 }

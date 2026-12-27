@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Fill this in and press **Create**. The scheduler checks every 15 minutes, publishes at your time, then comments the Instagram link and closes this issue.
+        Fill this in and press **Create**. The scheduler publishes at your time, then comments the Instagram link and closes this issue.
         Only issues opened by the repository owner or collaborators are ever published.
   - type: dropdown
     id: placement
@@ -30,7 +30,7 @@ body:
     id: timezone
     attributes:
       label: Time zone
-      description: A time zone name like Asia/Kolkata or Europe/London. Leave empty to use the repository default (the IG_TIMEZONE variable, otherwise UTC).
+      description: A time zone name like Asia/Kolkata or Europe/London. Leave empty to use the repository default (Asia/Kolkata unless the IG_TIMEZONE variable says otherwise).
       placeholder: Asia/Kolkata
   - type: textarea
     id: media

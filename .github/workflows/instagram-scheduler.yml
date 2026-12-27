@@ -1,12 +1,15 @@
 # Publishes Instagram posts queued as issues (template: "Instagram post").
-# Setup: add repository secrets IG_USER_ID and IG_ACCESS_TOKEN. Optional repository
-# variables: IG_TIMEZONE (e.g. Asia/Kolkata), IG_GRAPH_HOST (graph.instagram.com by default).
-# Without the secrets it runs in dry run and only checks your posts.
+# Setup: add the repository secret IG_ACCESS_TOKEN (IG_USER_ID is only needed with
+# graph.facebook.com). Optional repository variables: IG_TIMEZONE (Asia/Kolkata by default),
+# IG_GRAPH_HOST (graph.instagram.com by default), IG_API_VERSION.
+# When a post is due within 30 hours, the run stays awake and publishes it on time, because
+# GitHub's cron often fires hours late.
+# Without the secret it runs in dry run and only checks your posts.
 name: Instagram scheduler
 
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *" # every 15 minutes
+    - cron: "7,22,37,52 * * * *" # asks for every 15 minutes; GitHub often runs it hours apart
   workflow_dispatch:
   issues:
     types: [opened, edited, reopened, unlabeled]
@@ -14,6 +17,7 @@ on:
 permissions:
   contents: write # saves the renewed (encrypted) token to the instagram-state branch
   issues: write
+  actions: write # hands over to a fresh run, and keeps the schedule switched on
 
 concurrency:
   group: instagram-scheduler
@@ -23,23 +27,23 @@ jobs:
   publish:
     if: github.event_name != 'issues' || contains(github.event.issue.labels.*.name, 'instagram')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 358 # a run waits up to 5.5 hours for the next post
     steps:
       - name: Check out the scheduler
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           sparse-checkout: scheduler
           persist-credentials: false
 
       - name: Load saved token state
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         continue-on-error: true
         with:
           ref: instagram-state
           path: instagram-state
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
 
@@ -53,7 +57,8 @@ jobs:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           IG_GRAPH_HOST: ${{ vars.IG_GRAPH_HOST }}
-          IG_TIMEZONE: ${{ vars.IG_TIMEZONE }}
+          IG_TIMEZONE: ${{ vars.IG_TIMEZONE || 'Asia/Kolkata' }}
+          IG_API_VERSION: ${{ vars.IG_API_VERSION }}
 
       - name: Save token state
         if: always()
