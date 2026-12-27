@@ -36,12 +36,15 @@ jobs:
           persist-credentials: false
 
       - name: Load saved token state
-        uses: actions/checkout@v6
-        continue-on-error: true
-        with:
-          ref: instagram-state
-          path: instagram-state
-          persist-credentials: false
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          g() { git -c http.extraheader="AUTHORIZATION: basic $AUTH" "$@"; }
+          URL="https://github.com/${GITHUB_REPOSITORY}.git"
+          FOUND=$(g ls-remote --heads "$URL" instagram-state)
+          if [ -z "$FOUND" ]; then echo "No saved token yet."; exit 0; fi
+          g clone -q --depth 1 --branch instagram-state "$URL" instagram-state
 
       - uses: actions/setup-node@v6
         with:
