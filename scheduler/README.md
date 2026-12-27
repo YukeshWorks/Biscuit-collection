@@ -44,6 +44,12 @@ Until the secret is set, it runs in **dry run**: it checks each post and comment
 
 The workflow is `.github/workflows/instagram-scheduler.yml`, the form is `.github/ISSUE_TEMPLATE/instagram-post.yml`, and the code is `github/run.mjs` and `lib/github-runner.js`.
 
+### Android app
+
+`../android` is a small app for the same queue: pick photos or a video, write a caption, choose Now or Later, and press the button. It uploads the files to the public `instagram-media` branch and opens the issue for you, and it can set the Instagram secrets. Photos in any format are converted to JPEG and fitted to a shape Instagram accepts. Videos can be up to 40 MB. The GitHub key stays in the app's private storage on the phone.
+
+Build with `android/build.sh` (details inside); test with `node --test android/test/app.test.mjs` (needs Playwright).
+
 ## Self-hosted dashboard
 
 ## Quick start

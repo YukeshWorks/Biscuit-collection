@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src blob: data: https://raw.githubusercontent.com; media-src blob:">
+<title>BISCUIT Poster</title>
+<!-- style.css -->
+</head>
+<body>
+
+<main id="setup" hidden>
+  <h1>BISCUIT Poster</h1>
+  <p class="lead">Two keys, one time. After that it’s just photo, caption, time.</p>
+  <p id="setup-msg" class="msg" role="alert" hidden></p>
+
+  <section id="step1" class="step">
+    <h2>1. Connect GitHub</h2>
+    <p>GitHub sends your posts out on time, even when this phone is off.</p>
+    <ol>
+      <li>Open the page below. Most of it is filled in.</li>
+      <li>Under <b>Repository access</b>, choose <b>Only select repositories</b>, then <b>Biscuit-collection</b>.</li>
+      <li>Under <b>Permissions</b>, check that <b>Contents</b>, <b>Issues</b> and <b>Secrets</b> say <b>Read and write</b>.</li>
+      <li>Press <b>Generate token</b> and copy it.</li>
+    </ol>
+    <a class="btn ghost" id="gh-link">Open GitHub</a>
+    <label for="gh-key">GitHub key</label>
+    <input id="gh-key" type="password" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button class="btn" id="gh-save">Connect GitHub</button>
+  </section>
+
+  <section id="step2" class="step" hidden>
+    <h2>2. Connect Instagram</h2>
+    <p>Your Instagram account must be <b>Business</b> or <b>Creator</b>.</p>
+    <ol>
+      <li>Open Meta below and create an app.</li>
+      <li>Add <b>Instagram</b>, then open <b>API setup with Instagram login</b>.</li>
+      <li>Add your account, press <b>Generate token</b> and copy it.</li>
+    </ol>
+    <a class="btn ghost" href="https://developers.facebook.com/apps">Open Meta</a>
+    <label for="ig-key">Instagram token</label>
+    <input id="ig-key" type="password" placeholder="IGAA…" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button class="btn" id="ig-save">Connect Instagram</button>
+    <button class="btn text" id="ig-skip">Do this later</button>
+  </section>
+</main>
+
+<main id="home" hidden>
+  <header>
+    <h1>New post</h1>
+    <button class="btn text" id="open-setup">Accounts</button>
+  </header>
+  <p id="dry" class="msg" hidden>Instagram isn’t connected, so posts are only checked, not published. <button class="link" id="dry-connect">Connect Instagram</button></p>
+
+  <input id="files" type="file" accept="image/*,video/*" multiple hidden>
+  <div id="media"></div>
+  <button id="add" class="add">Add photos or a video</button>
+
+  <div class="seg" role="group" aria-label="Where to post">
+    <button id="to-feed" aria-pressed="true">Feed</button><button id="to-story" aria-pressed="false">Story</button>
+  </div>
+
+  <div id="caption-box">
+    <label for="caption">Caption</label>
+    <textarea id="caption" rows="4"></textarea>
+    <p id="count" class="hint"></p>
+  </div>
+
+  <div class="seg" role="group" aria-label="When to post">
+    <button id="at-now" aria-pressed="true">Now</button><button id="at-later" aria-pressed="false">Later</button>
+  </div>
+  <div id="when-box" hidden>
+    <label for="when">Date and time</label>
+    <input id="when" type="datetime-local">
+  </div>
+
+  <p id="msg" class="msg" role="alert" hidden></p>
+  <button class="btn" id="send">Post now</button>
+  <p class="hint">Your files go to your public GitHub repository, so they can be seen there before the post goes live.</p>
+
+  <h2>Your posts</h2>
+  <p id="empty" class="hint">Nothing yet. Posts you schedule show up here.</p>
+  <ul id="list"></ul>
+</main>
+
+<!-- nacl-fast.min.js -->
+<!-- blake2b.js -->
+<!-- app.js -->
+</body>
+</html>
