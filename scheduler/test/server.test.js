@@ -5,9 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.js';
 
+// Publishing happens in the background: wait until it has finished and been saved to disk.
+async function settled(store, id) {
+  for (let i = 0; i < 500 && !['published', 'failed'].includes(store.get(id)?.status); i++) await new Promise((r) => setTimeout(r, 10));
+  await store.update(id, {}); // writes are queued, so this returns once the earlier ones are done
+}
+
 test('login, create, list and delete posts over HTTP (dry run)', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'srv-'));
-  const { server } = await createApp({ ADMIN_PASSWORD: 'correct horse battery', DATA_DIR: dir }, { log: { info() {}, warn() {}, error() {} } });
+  const { server, store } = await createApp({ ADMIN_PASSWORD: 'correct horse battery', DATA_DIR: dir }, { log: { info() {}, warn() {}, error() {} } });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const req = (path, opts = {}) => fetch(base + path, { ...opts, headers: { 'content-type': 'application/json', ...(opts.headers || {}) } });
@@ -29,7 +35,7 @@ test('login, create, list and delete posts over HTTP (dry run)', async () => {
 
     const nowRes = await authed(`/api/posts/${post.id}/publish-now`, { method: 'POST' });
     assert.equal(nowRes.status, 200);
-    await new Promise((r) => setTimeout(r, 50));
+    await settled(store, post.id);
     const { posts } = await (await authed('/api/posts')).json();
     assert.equal(posts[0].status, 'published');
     assert.equal(posts[0].dryRun, true);
@@ -107,7 +113,7 @@ test('live publish turns uploads into PUBLIC_URL links; edit via PATCH', async (
     const edited = await app.call(`/api/posts/${post.id}`, { method: 'PATCH', headers: json, body: JSON.stringify({ caption: 'v2' }) });
     assert.equal((await edited.json()).post.caption, 'v2');
     await app.call(`/api/posts/${post.id}/publish-now`, { method: 'POST' });
-    await new Promise((r) => setTimeout(r, 50));
+    await settled(app.store, post.id);
     assert.equal(published[0].media[0].url, `https://sched.example.com/media/${file}`);
     assert.equal(published[0].caption, 'v2');
   } finally {
@@ -121,7 +127,7 @@ test('live publish of an upload fails clearly without an https PUBLIC_URL', asyn
   try {
     const { file } = await (await app.call('/api/uploads', { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: JPEG })).json();
     const { post } = await (await app.call('/api/posts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ media: [{ file }], publishAt: new Date().toISOString() }) })).json();
-    await new Promise((r) => setTimeout(r, 50));
+    await settled(app.store, post.id);
     const after = app.store.get(post.id);
     assert.equal(after.status, 'failed');
     assert.match(after.error, /PUBLIC_URL/);
